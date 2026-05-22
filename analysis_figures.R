@@ -8,6 +8,7 @@ library(grid)
 library(gridExtra)
 library(lme4)
 library(xtable)
+library(car)
 
 # Function for making a forest plot
 forest_plot <- function(df, y, EFR = T, colour = NULL, alpha = NULL, title = NULL, colours = NULL, alphas = NULL, 
@@ -262,7 +263,8 @@ infer_siblings <- function(ebb, kinship_file){
     }
   }
   k <- k[!(FID %in% fid_excl),]
-
+  # k <- merge(k, fids, by.x="ID1", by.y="vkood")
+  
   kN <- k[, .(.N), by=FID]
   kN <- kN[N %in% c(1, 3, 6, 10, 15, 21), ]
   k <- k[FID %in% kN$FID,]
@@ -346,16 +348,16 @@ parental_PGI_glm_processing <- function(ebb, trait, am_adj_coef, model= "quasipo
 ####################
 
 # Upload and merge the preprocessed dataset with phenotype data and principal genetic components (PCs)
-ebb <- fread("~/kuznetsi/EA_selection/contemporary_data/data/preprocessedData.tsv")
+ebb <- fread("~/EA_selection/contemporary_data/data/preprocessedData.tsv")
 
 # EA PGSs from PGI repository
 pgi_ea <-  fread("/hidden_path/SSGAC_PGI_Repository_v2_EstBB.txt", 
-                 select = c("IID", "PGI_EA", "PGI_EA_proband", "PGI_EA_paternal", "PGI_EA_maternal"))
+                 select = c("IID", "FATHER_ID", "MOTHER_ID", "PGI_EA", "PGI_EA_proband", "PGI_EA_paternal", "PGI_EA_maternal"))
 colnames(pgi_ea)[1] <- "vkood"
 
 # Cog and NonCog EA PGSs
-pgi_cog <-  fread("/hidden_path/cog_noncog/PRS_Cognitive_noEBB_N.chrALL.sscore")
-pgi_noncog <-  fread("/hidden_path/cog_noncog/PRS_Noncognitive_noEBB_N.chrALL.sscore")
+pgi_cog <-  fread("~/EA_heritability/cog_noncog/PRS_Cognitive_noEBB_N.chrALL.sscore")
+pgi_noncog <-  fread("~/EA_heritability/cog_noncog/PRS_Noncognitive_noEBB_N.chrALL.sscore")
 pgi <- merge(pgi_cog, pgi_noncog, by = "#IID")
 colnames(pgi) <- c("vkood", "PGI_EA_cog", "PGI_EA_noncog")
 
@@ -607,7 +609,7 @@ grid.text("d", x = 0.52, y = 0.52, gp = gpar(fontsize=12, fontface = "bold"))
 dev.off()
 
 
-pdf("~/kuznetsi/EA_selection/contemporary_data/figures/article/figure1a_SM.pdf", width=3, height=3)
+pdf("~/EA_selection/contemporary_data/figures/article/figure1a_SM.pdf", width=3, height=3)
 
 print(fig1a_sm)
 
@@ -1171,67 +1173,60 @@ dev.off()
 
 
 
-
-# Adjustment for AM of average parental PGI effect 
-ebb_sib <- infer_siblings(ebb = ebb[!is.na(PGI_EA_proband), ], 
-                          kinship_file = "/hidden_path/EstBB_genotyping_merged_degree2.kin0")
-ebb_sib_1 <- ebb_sib[, .SD[seq_len(.N) == 1], by = FID]
-ebb_sib_2 <- ebb_sib[, .SD[seq_len(.N) == 2], by = FID]
-ebb_sib <- merge(ebb_sib_1[, .(FID, PGI_EA_proband)], ebb_sib_2[, .(FID, PGI_EA_proband)], by = "FID")
-ram <- ebb_sib[, cor(PGI_EA_proband.x, PGI_EA_proband.y)]*2 - 1
-am_adj_coef <- (1+ram)/(1+ram/2)
-
-
-
-
 ##############################
 ### Figure 4 #################
 ### Within-family effects ####
 ### start ####################
 ##############################
 
-# Population effects of PGI_EA_proband
-pop_female_prob <- glm(as.formula(paste0("children ~ PGI_EA_proband + YoBcat + PoB + wave +", pc_cov)), family = quasipoisson, data = ebb[female_unrel == TRUE, ])
-pop_male_prob <- glm(as.formula(paste0("children ~ PGI_EA_proband + YoBcat + PoB + wave +", pc_cov)), family = quasipoisson, data = ebb[male_unrel == TRUE, ])
-# Extract PGI estimates
-coef_pop_female_prob <- summary(pop_female_prob)$coefficients[2,]
-coef_pop_male_prob <- summary(pop_male_prob)$coefficients[2,]
+#  children female
+dt <- fread("input_files/covar_female.tsv")
+covar <- paste0("`", colnames(dt)[-c(1, 2)], "`", collapse = " + ")
+dt <- merge(dt, fread("input_files/pheno_children_female.tsv"), by = c("FID", "IID"))
+dt <- merge(dt, fread("input_files/pgi_ea.tsv"), by = c("FID", "IID"))
+dt[, `:=`(proband=scale(proband), maternal=scale(maternal), paternal=scale(paternal))]
 
-# Within family effects of PGI_EA_proband and parental PGIs
-coef_fam_female_prob <- parental_PGI_glm_processing(ebb = ebb[Sex == 2, ], trait = "children", am_adj_coef = am_adj_coef, model = "quasipoisson")
-coef_fam_male_prob <- parental_PGI_glm_processing(ebb = ebb[Sex == 1, ], trait = "children", am_adj_coef = am_adj_coef, model = "quasipoisson")
+dt_unrel <- dt[, .SD[1], by = FID]
+pop_female_prob <- glm(paste0("children ~ proband + ", covar), data = dt, family = "quasipoisson")
+fam_female_prob <- glm(paste0("children ~ proband + paternal + maternal + ", covar), data = dt, family = "quasipoisson")
+coef_pop_female_prob <- summary(pop_female_prob)$coefficients[2,]
+coef_fam_female_prob <- summary(fam_female_prob)$coefficients[2,]
+
+
+#  children male
+dt <- fread("input_files/covar_male.tsv")
+covar <- paste0("`", colnames(dt)[-c(1, 2)], "`", collapse = " + ")
+dt <- merge(dt, fread("input_files/pheno_children_male.tsv"), by = c("FID", "IID"))
+dt <- merge(dt, fread("input_files/pgi_ea.tsv"), by = c("FID", "IID"))
+dt[, `:=`(proband=scale(proband), maternal=scale(maternal), paternal=scale(paternal))]
+
+dt_unrel <- dt[, .SD[1], by = FID]
+pop_male_prob <- glm(paste0("children ~ proband + ", covar), data = dt, family = "quasipoisson")
+fam_male_prob <- glm(paste0("children ~ proband + paternal + maternal + ", covar), data = dt, family = "quasipoisson")
+coef_pop_male_prob <- summary(pop_male_prob)$coefficients[2,]
+coef_fam_male_prob <- summary(fam_male_prob)$coefficients[2,]
 
 # PGI paternal and maternal
 df_fig4a <- data.frame(
-  category = factor(rep(c("Female", "Male"), 5), levels = rev(c("Female", "Male"))),
-  model = factor(rep(c("Prob. pop.", "Prob. fam.", "Parent.", "Parent. AM adj.", "Parent. diff"), each = 2),
-                 levels = rev(c("Prob. pop.", "Prob. fam.", "Parent.", "Parent. AM adj.", "Parent. diff"))),
-  estimate = c(coef_pop_female_prob[1], coef_pop_male_prob[1], coef_fam_female_prob[1,1], coef_fam_male_prob[1,1], 
-               coef_fam_female_prob[4,1], coef_fam_male_prob[4,1], coef_fam_female_prob[5,1], coef_fam_male_prob[5,1],
-               coef_fam_female_prob[6,1], coef_fam_male_prob[6,1]),
-  SE = c(coef_pop_female_prob[2], coef_pop_male_prob[2], coef_fam_female_prob[1,2], coef_fam_male_prob[1,2], 
-         coef_fam_female_prob[4,2], coef_fam_male_prob[4,2], coef_fam_female_prob[5,2], coef_fam_male_prob[5,2],
-         coef_fam_female_prob[6,2], coef_fam_male_prob[6,2]),
-  p_value = c(coef_pop_female_prob[4], coef_pop_male_prob[4], coef_fam_female_prob[1,4], coef_fam_male_prob[1,4], 
-              coef_fam_female_prob[4,4], coef_fam_male_prob[4,4], coef_fam_female_prob[5,4], coef_fam_male_prob[5,4],
-              coef_fam_female_prob[6,4], coef_fam_male_prob[6,4])
+  category = factor(rep(c("Female", "Male"), 2), levels = rev(c("Female", "Male"))),
+  model = factor(rep(c("Population", "Within-family"), each = 2),
+                 levels = rev(c("Population", "Within-family"))),
+  estimate = c(coef_pop_female_prob[1], coef_pop_male_prob[1], coef_fam_female_prob[1], coef_fam_male_prob[1]),
+  SE = c(coef_pop_female_prob[2], coef_pop_male_prob[2], coef_fam_female_prob[2], coef_fam_male_prob[2]),
+  p_value = c(coef_pop_female_prob[4], coef_pop_male_prob[4], coef_fam_female_prob[4], coef_fam_male_prob[4])
 )
 
-# Make figure 4a
-# fig4a <- forest_plot(df_fig4a, y = category, colour = model, colours = rev(c("#009E73", "#D55E00", "#E69F00", "#F0E442", "#CC79A7")), 
-#                      leg_name = expression(paste(italic(PGS[EA]), " (predictor)")), leg_rows = 2, leg_top = T,
-#                      leg_labels = rev(c("Proband, populat.", "Proband, within-family", "Parental", "Parenttal AM adj.", "Parental difference")))
-fig4a <- forest_plot(df_fig4a[1:8,], y = category, colour = model, colours = rev(c("#009E73", "#D55E00", "#E69F00", "#F0E442")), 
-                     leg_name = "Effect", leg_rows = 2, leg_top = T,
-                     leg_labels = rev(c("Population", "Direct", "Average NTC", "Average NTC, AM adjusted")))
+fig4a <- forest_plot(df_fig4a, y = category, colour = model, colours = rev(c("#009E73", "#D55E00")), 
+                     leg_name = expression(paste(italic(PGS[EA]), " effect")), leg_rows = 1, leg_top = T,
+                     leg_labels = rev(c("Population", "Within-family")))
+
 
 st_fig4a <- make_table(df = df_fig4a, EFR = T, cnames = c("Sex", "Model"))
 st_fig4a <- data.table(st_fig4a[, .(Sex)], 
-                       Model=c(rep("Population", 2), rep("Family", 8)), 
-                       `Effect`=rep(c("Population", "Direct", "Average NTC", "Av. NTC, AM adj.", "Maternal$-$Paternal"), each=2), 
+                       Effect=rep(c("Population", "Direct"), each = 2), 
                        st_fig4a[, .(`EFR`, `95% CI`, `p-value`, beta, se)])
 print(
-  xtable(st_fig4a, digits = c(0,0,0,0,3,0,-2,3,3), label = "st_fig4a"),
+  xtable(st_fig4a, digits = c(0,0,0,3,0,-2,3,3), label = "st_fig4a"),
   file = "~/EA_selection/contemporary_data/figures/article/st_fig4a.tex",
   type = "latex",
   include.rownames = FALSE,
@@ -1256,21 +1251,21 @@ df_fig4b <- data.frame(
   category = factor(c(rep("EA", 3), rep("Cog", 3), rep("NonCog", 3)), levels = rev(c("EA", "Cog", "NonCog"))),
   predictor = factor(rep(c("Pop.", "Within-sib.", "Between-sib."), 3),
                      levels = rev(c("Pop.", "Within-sib.", "Between-sib."))),
-  estimate = c(coef_pop_female[1], coef_sib_female[1,1], coef_sib_female[2,1], 
+  estimate = c(coef_pop_female_wave[1], coef_sib_female[1,1], coef_sib_female[2,1], 
                coef_pop_female_cnc[1,1], coef_sib_female_cnc[1,1], coef_sib_female_cnc[3,1], 
                coef_pop_female_cnc[2,1], coef_sib_female_cnc[2,1], coef_sib_female_cnc[4,1]),
-  SE = c(coef_pop_female[2], coef_sib_female[1,2], coef_sib_female[2,2], 
+  SE = c(coef_pop_female_wave[2], coef_sib_female[1,2], coef_sib_female[2,2], 
          coef_pop_female_cnc[1,2], coef_sib_female_cnc[1,2], coef_sib_female_cnc[3,2], 
          coef_pop_female_cnc[2,2], coef_sib_female_cnc[2,2], coef_sib_female_cnc[4,2]),
-  p_value = c(coef_pop_female[4], coef_sib_female[1,4], coef_sib_female[2,4], 
+  p_value = c(coef_pop_female_wave[4], coef_sib_female[1,4], coef_sib_female[2,4], 
               coef_pop_female_cnc[1,4], coef_sib_female_cnc[1,4], coef_sib_female_cnc[3,4], 
               coef_pop_female_cnc[2,4], coef_sib_female_cnc[2,4], coef_sib_female_cnc[4,4])
 )
 
 # Make figure 4b
 fig4b <- forest_plot(df_fig4b, y = category, colour = predictor,
-                     colours = rev(c("#009E73", "#D55E00", "#F0E442")), 
-                     leg_name = expression(paste(italic(PGS[EA]), " effect")), leg_rows = 2, leg_top = T,
+                     colours = rev(c("#009E73", "#D55E00", "#E69F00")), 
+                     leg_name = expression(paste(italic(PGS), " effect")), leg_rows = 2, leg_top = T,
                      leg_labels = rev(c("Population", "Within-family", "Between-family")))
 
 
@@ -1293,7 +1288,8 @@ pdf("~/EA_selection/contemporary_data/figures/article/figure4.pdf", width=6, hei
 print(
   grid.arrange(
     grobs = fig4,
-    layout_matrix = matrix(c(1:2), nrow = 1, byrow = T)
+    layout_matrix = matrix(c(1,2,3,2), nrow = 2, byrow = T),
+    heights = c(1, 0.06)
   )
 )
 
@@ -1321,46 +1317,49 @@ dev.off()
 ######
 # EA #
 ######
-# Population effects of PGI_EA_proband
-pop_female_prob_ea <- glm(as.formula(paste0("EA_category ~ PGI_EA_proband + YoBcat + PoB + wave +", pc_cov)), family = gaussian, data = ebb[female_unrel == TRUE, ])
-pop_male_prob_ea <- glm(as.formula(paste0("EA_category ~ PGI_EA_proband + YoBcat + PoB + wave +", pc_cov)), family = gaussian, data = ebb[male_unrel == TRUE, ])
-# Extract PGI estimates
-coef_pop_female_prob_ea <- summary(pop_female_prob_ea)$coefficients[2,]
-coef_pop_male_prob_ea <- summary(pop_male_prob_ea)$coefficients[2,]
 
-# Within family effects of PGI_EA_proband and parental PGIs
-coef_fam_female_prob_ea <- parental_PGI_glm_processing(ebb = ebb[Sex == 2, ], trait = "EA_category", am_adj_coef = am_adj_coef, model = "gaussian")
-coef_fam_male_prob_ea <- parental_PGI_glm_processing(ebb = ebb[Sex == 1, ], trait = "EA_category", am_adj_coef = am_adj_coef, model = "gaussian")
+# Population
+pop_female_prob_ea <- fread("~/EA_selection/contemporary_data/snipar/results/ea_female.1.effects.txt")
+coef_pop_female_prob_ea <- pop_female_prob_ea[nrow(pop_female_prob_ea),]
+coef_pop_female_prob_ea[, V4 := 2*pnorm(-abs(V2), 0, V3)]
+
+pop_male_prob_ea <- fread("~/EA_selection/contemporary_data/snipar/results/ea_male.1.effects.txt")
+coef_pop_male_prob_ea <- pop_male_prob_ea[nrow(pop_male_prob_ea),]
+coef_pop_male_prob_ea[, V4 := 2*pnorm(-abs(V2), 0, V3)]
+
+# Family
+fam_female_prob_ea <- fread("~/EA_selection/contemporary_data/snipar/results/ea_female.2.effects.txt")
+coef_fam_female_prob_ea <- fam_female_prob_ea[(nrow(fam_female_prob_ea)-2):nrow(fam_female_prob_ea),]
+coef_fam_female_prob_ea[, V4 := 2*pnorm(-abs(V2), 0, V3)]
+
+fam_male_prob_ea <- fread("~/EA_selection/contemporary_data/snipar/results/ea_male.2.effects.txt")
+coef_fam_male_prob_ea <- fam_male_prob_ea[(nrow(fam_male_prob_ea)-2):nrow(fam_male_prob_ea),]
+coef_fam_male_prob_ea[, V4 := 2*pnorm(-abs(V2), 0, V3)]
 
 # PGI paternal and maternal
 df_fig5a <- data.frame(
-  category = factor(rep(c("Female", "Male"), 5), levels = rev(c("Female", "Male"))),
-  model = factor(rep(c("Prob. pop.", "Prob. fam.", "Parent.", "Parent. AM adj.", "Parent. diff"), each = 2),
-                 levels = rev(c("Prob. pop.", "Prob. fam.", "Parent.", "Parent. AM adj.", "Parent. diff"))),
-  estimate = c(coef_pop_female_prob_ea[1], coef_pop_male_prob_ea[1], coef_fam_female_prob_ea[1,1], coef_fam_male_prob_ea[1,1], 
-               coef_fam_female_prob_ea[4,1], coef_fam_male_prob_ea[4,1], coef_fam_female_prob_ea[5,1], coef_fam_male_prob_ea[5,1],
-               coef_fam_female_prob_ea[6,1], coef_fam_male_prob_ea[6,1]),
-  SE = c(coef_pop_female_prob_ea[2], coef_pop_male_prob_ea[2], coef_fam_female_prob_ea[1,2], coef_fam_male_prob_ea[1,2], 
-         coef_fam_female_prob_ea[4,2], coef_fam_male_prob_ea[4,2], coef_fam_female_prob_ea[5,2], coef_fam_male_prob_ea[5,2],
-         coef_fam_female_prob_ea[6,2], coef_fam_male_prob_ea[6,2]),
-  p_value = c(coef_pop_female_prob_ea[4], coef_pop_male_prob_ea[4], coef_fam_female_prob_ea[1,4], coef_fam_male_prob_ea[1,4], 
-              coef_fam_female_prob_ea[4,4], coef_fam_male_prob_ea[4,4], coef_fam_female_prob_ea[5,4], coef_fam_male_prob_ea[5,4],
-              coef_fam_female_prob_ea[6,4], coef_fam_male_prob_ea[6,4])
+  category = factor(rep(c("Female", "Male"), 4), levels = rev(c("Female", "Male"))),
+  model = factor(rep(c("Population", "Within-family", "Maternal", "Paternal"), each = 2),
+                 levels = rev(c("Population", "Within-family", "Maternal", "Paternal"))),
+  estimate = unlist(c(coef_pop_female_prob_ea[1,2], coef_pop_male_prob_ea[1,2], coef_fam_female_prob_ea[1,2], coef_fam_male_prob_ea[1,2], 
+               coef_fam_female_prob_ea[3,2], coef_fam_male_prob_ea[3,2], coef_fam_female_prob_ea[2,2], coef_fam_male_prob_ea[2,2])),
+  SE = unlist(c(coef_pop_female_prob_ea[1,3], coef_pop_male_prob_ea[1,3], coef_fam_female_prob_ea[1,3], coef_fam_male_prob_ea[1,3], 
+         coef_fam_female_prob_ea[3,3], coef_fam_male_prob_ea[3,3], coef_fam_female_prob_ea[2,3], coef_fam_male_prob_ea[2,3])),
+  p_value = unlist(c(coef_pop_female_prob_ea[1,4], coef_pop_male_prob_ea[1,4], coef_fam_female_prob_ea[1,4], coef_fam_male_prob_ea[1,4], 
+              coef_fam_female_prob_ea[3,4], coef_fam_male_prob_ea[3,4], coef_fam_female_prob_ea[2,4], coef_fam_male_prob_ea[2,4]))
 )
 
-# Make figure 4a
-fig5a <- forest_plot(df_fig5a, y = category, EFR = F, colour = model, colours = rev(c("#009E73", "#D55E00", "#E69F00", "#F0E442", "#CC79A7")), 
-                     leg_name = "Effect", leg_rows = 3, leg_top = T,
-                     leg_labels = rev(c("Population", "Direct", "Average NTC", "Average NTC,\nAM adjusted", "Maternal minus paternal\nNTC difference")))
+fig5a <- forest_plot(df_fig5a, y = category, EFR = F, colour = model, colours = rev(c("#009E73", "#D55E00", "#CC79A7", "#0072B2")),
+                     leg_name = expression(paste(italic(PGS[EA]), " effect")), leg_rows = 2, leg_top = T,
+                     leg_labels = rev(c("Population", "Within-family", "Maternal", "Paternal")))
 
 st_fig5a <- make_table(df = df_fig5a, EFR = F, cnames = c("Sex", "Model"))
-st_fig5a <- data.table(st_fig5a[, .(Sex)], 
-                       Model=c(rep("Population", 2), rep("Family", 8)), 
-                       `Effect`=rep(c("Population", "Direct", "Average NTC", "Av. NTC, AM adj.", "Maternal$-$Paternal"), each=2), 
+st_fig5a <- data.table(st_fig5a[, .(Sex)],
+                       Effect=rep(c("Population", "Within-family", "Maternal", "Paternal"), each=2),
                        st_fig5a[, .(beta, se, `95% CI`, `p-value`)])
 
 print(
-  xtable(st_fig5a, digits = c(0,0,0,0,3,3,0,-2), label = "st_fig5a"),
+  xtable(st_fig5a, digits = c(0,0,0,3,3,0,-2), label = "st_fig5a"),
   file = "~/EA_selection/contemporary_data/figures/article/st_fig5a.tex",
   type = "latex",
   include.rownames = FALSE,
@@ -1378,7 +1377,7 @@ coef_pop_female_main_ea <- summary(pop_female_main_ea)$coefficients[2,]
 # Female siblings
 # Recalculate using those with EA data
 ebb_female_sib_ea <- infer_siblings(ebb = ebb[Sex==2 & !is.na(EA_category), ], 
-                                    kinship_file = "/hidden_path/EstBB_genotyping_merged_degree2.kin0")
+                                    kinship_file = "hidden_path/EstBB_genotyping_merged_degree2.kin0")
 within_sib_female_main_ea <- glm(as.formula(paste0("EA_category ~ PGI_EA_sib_deviation + PGI_EA_mean_sib + YoBcat + PoB + wave +", pc_cov)),
                                  family = gaussian, data = ebb_female_sib_ea)
 # Extract estimates
@@ -1396,7 +1395,7 @@ df_fig5c <- data.frame(
 
 # Make figure 5b
 fig5c <- forest_plot(df_fig5c, y = category, EFR = F, colour = predictor,
-                     colours = rev(c("#009E73", "#D55E00", "#F0E442")), leg_name = "Effect", leg_rows = 2, leg_top = T,
+                     colours = rev(c("#009E73", "#D55E00", "#E69F00")), leg_name = "Effect", leg_rows = 2, leg_top = T,
                      leg_labels = rev(c("Population", "Within-family", "Between-family")))
 
 
@@ -1417,43 +1416,41 @@ print(
 # AFP #
 ######
 
-# Population effects of PGI_EA_proband
-pop_female_prob_afp <- glm(as.formula(paste0("AFP ~ PGI_EA_proband + YoBcat + PoB + wave +", pc_cov)), family = gaussian, data = ebb[female_unrel == TRUE, ])
-# Extract PGI estimates
-coef_pop_female_prob_afp <- summary(pop_female_prob_afp)$coefficients[2,]
+# Population
+pop_female_prob_afp <- fread("~/EA_selection/contemporary_data/snipar/results/afp.1.effects.txt")
+coef_pop_female_prob_afp <- pop_female_prob_afp[nrow(pop_female_prob_afp),]
+coef_pop_female_prob_afp[, V4 := 2*pnorm(-abs(V2), 0, V3)]
 
-# Within family effects of PGI_EA_proband and parental PGIs
-coef_fam_female_prob_afp <- parental_PGI_glm_processing(ebb = ebb[Sex == 2, ], trait = "AFP", am_adj_coef = am_adj_coef, model = "gaussian")
+# Family
+fam_female_prob_afp <- fread("~/EA_selection/contemporary_data/snipar/results/afp.2.effects.txt")
+coef_fam_female_prob_afp <- fam_female_prob_afp[(nrow(fam_female_prob_afp)-2):nrow(fam_female_prob_afp),]
+coef_fam_female_prob_afp[, V4 := 2*pnorm(-abs(V2), 0, V3)]
 
 # PGI paternal and maternal
 df_fig5b <- data.frame(
-  category = factor(rep(c("Female"), 5), levels = "Female"),
-  model = factor(c("Prob. pop.", "Prob. fam.", "Parent.", "Parent. AM adj.", "Parent. diff"),
-                 levels = rev(c("Prob. pop.", "Prob. fam.", "Parent.", "Parent. AM adj.", "Parent. diff"))),
-  estimate = c(coef_pop_female_prob_afp[1], coef_fam_female_prob_afp[1,1], 
-               coef_fam_female_prob_afp[4,1], coef_fam_female_prob_afp[5,1],
-               coef_fam_female_prob_afp[6,1]),
-  SE = c(coef_pop_female_prob_afp[2], coef_fam_female_prob_afp[1,2], 
-         coef_fam_female_prob_afp[4,2], coef_fam_female_prob_afp[5,2],
-         coef_fam_female_prob_afp[6,2]),
-  p_value = c(coef_pop_female_prob_afp[4], coef_fam_female_prob_afp[1,4], 
-              coef_fam_female_prob_afp[4,4], coef_fam_female_prob_afp[5,4],
-              coef_fam_female_prob_afp[6,4])
+  category = factor(rep(c("Female"), 4)),
+  model = factor(c("Population", "Within-family", "Maternal", "Paternal"),
+                 levels = rev(c("Population", "Within-family", "Maternal", "Paternal"))),
+  estimate = unlist(c(coef_pop_female_prob_afp[1,2], coef_fam_female_prob_afp[1,2], 
+                      coef_fam_female_prob_afp[3,2], coef_fam_female_prob_afp[2,2])),
+  SE = unlist(c(coef_pop_female_prob_afp[1,3], coef_fam_female_prob_afp[1,3], 
+                coef_fam_female_prob_afp[3,3], coef_fam_female_prob_afp[2,3])),
+  p_value = unlist(c(coef_pop_female_prob_afp[1,4], coef_fam_female_prob_afp[1,4], 
+                     coef_fam_female_prob_afp[3,4], coef_fam_female_prob_afp[2,4]))
 )
 
-# Make figure 5b
-fig5b <- forest_plot(df_fig5b, y = category, EFR = F, colour = model, colours = rev(c("#009E73", "#D55E00", "#E69F00", "#F0E442", "#CC79A7")), 
-                     leg_name = "Effect", leg_rows = 3, leg_top = T,
-                     leg_labels = rev(c("Population", "Direct", "Average NTC", "Average NTC,\nAM adjusted", "Maternal minus paternal\nNTC difference")))
+fig5b <- forest_plot(df_fig5b, y = category, EFR = F, colour = model, colours = rev(c("#009E73", "#D55E00", "#CC79A7", "#0072B2")),
+                     leg_name = expression(paste(italic(PGS[EA]), " effect")), leg_rows = 2, leg_top = T,
+                     leg_labels = rev(c("Population", "Within-family", "Maternal", "Paternal")))
+
 
 st_fig5b <- make_table(df = df_fig5b, EFR = F, cnames = c("Sex", "Model"))
 st_fig5b <- data.table(st_fig5b[, .(Sex)], 
-                       Model=c("Population", rep("Family", 4)), 
-                       `Effect`=c("Population", "Direct", "Average NTC", "Av. NTC, AM adj.", "Maternal$-$Paternal"), 
+                       Effect=c("Population", "Within-family", "Maternal", "Paternal"), 
                        st_fig5b[, .(beta, se, `95% CI`, `p-value`)])
 
 print(
-  xtable(st_fig5b, digits = c(0,0,0,0,3,3,0,-2), label = "st_fig5a"),
+  xtable(st_fig5b, digits = c(0,0,0,3,3,0,-2), label = "st_fig5b"),
   file = "~/EA_selection/contemporary_data/figures/article/st_fig5b.tex",
   type = "latex",
   include.rownames = FALSE,
@@ -1489,7 +1486,7 @@ df_fig5d <- data.frame(
 
 # Make figure 5d
 fig5d <- forest_plot(df_fig5d, y = category, EFR = F, colour = predictor,
-                     colours = rev(c("#009E73", "#D55E00", "#F0E442")), leg_name = "Effect", leg_rows = 2, leg_top = T,
+                     colours = rev(c("#009E73", "#D55E00", "#E69F00")), leg_name = "Effect", leg_rows = 2, leg_top = T,
                      leg_labels = rev(c("Population", "Within-family", "Between-family")))
 
 st_fig5d <- make_table(df = df_fig5d, EFR = F, cnames = c("Sex", "Effect"))
@@ -1507,13 +1504,13 @@ print(
 
 fig5 <- list(fig5a, fig5b, fig5c, fig5d)
 
-pdf("~/EA_selection/contemporary_data/figures/article/figure5.pdf", width=6, height=7)
+pdf("~/EA_selection/contemporary_data/figures/article/figure5.pdf", width=6, height=6.8)
 
 print(
   grid.arrange(
     grobs = fig5,
     layout_matrix = matrix(c(1:4), nrow = 2, byrow = T),
-    heights = c(1, 0.65)
+    heights = c(0.94, 0.65)
   )
 )
 
@@ -1618,11 +1615,6 @@ for (yob in 1922:1973) {
   pop_female_ea2 <- fit_or_na(formula_obj, ebb_sub[EA_category == 2 & female_unrel == TRUE, ], n_threshold = 200)
   
   
-  #  pop_male_ea   <- fit_or_na(formula_obj_ea, ebb_sub[male_unrel == TRUE, ], n_threshold = 200)
-  #  pop_female_ea <- fit_or_na(formula_obj_ea, ebb_sub[female_unrel == TRUE, ], n_threshold = 200)
-  #  pop_male_ea11   <- fit_or_na(formula_obj_ea11, ebb_sub[male_unrel == TRUE, ], n_threshold = 200)
-  #  pop_female_ea11 <- fit_or_na(formula_obj_ea11, ebb_sub[female_unrel == TRUE, ], n_threshold = 200)
-  
   # extract coefficients or NA
   cmu <- extr_coef(pop_male)
   cfu <- extr_coef(pop_female)
@@ -1633,12 +1625,7 @@ for (yob in 1922:1973) {
   cfu_ea0 <- extr_coef(pop_female_ea0)
   cfu_ea1 <- extr_coef(pop_female_ea1)
   cfu_ea2 <- extr_coef(pop_female_ea2)
-  
-  #  cmu_ea <- extr_coef(pop_male_ea)
-  #  cfu_ea <- extr_coef(pop_female_ea)
-  #  cmu_ea11 <- extr_coef(pop_male_ea11)
-  #  cfu_ea11 <- extr_coef(pop_female_ea11)
-  
+
   dt_list <- append(dt_list, list(
     data.frame(YoB = yob, Sex = "Male",   Education = "All", beta = cmu[1], se = cmu[2]),
     data.frame(YoB = yob, Sex = "Female", Education = "All", beta = cfu[1], se = cfu[2]),
@@ -1650,15 +1637,6 @@ for (yob in 1922:1973) {
     data.frame(YoB = yob, Sex = "Female", Education = "Advanced", beta = cfu_ea2[1], se = cfu_ea2[2])
   ))
   
-  
-  #  dt_list <- append(dt_list, list(
-  #      data.frame(YoB = yob, Sex = "Male",   EA_adj = "No", beta = cmu[1], se = cmu[2]),
-  #      data.frame(YoB = yob, Sex = "Female", EA_adj = "No", beta = cfu[1], se = cfu[2]),
-  #      data.frame(YoB = yob, Sex = "Male",   EA_adj = "EA(3)", beta = cmu_ea[1], se = cmu_ea[2]),
-  #      data.frame(YoB = yob, Sex = "Female", EA_adj = "EA(3)", beta = cfu_ea[1], se = cfu_ea[2]),
-  #      data.frame(YoB = yob, Sex = "Male",   EA_adj = "EA(11)", beta = cmu_ea11[1], se = cmu_ea11[2]),
-  #      data.frame(YoB = yob, Sex = "Female", EA_adj = "EA(11)", beta = cfu_ea11[1], se = cfu_ea11[2])
-  #  ))
   
   out_dt <- dplyr::bind_rows(dt_list)
   
@@ -1685,21 +1663,7 @@ assoc_trend_ea_male <- ggplot(out_dt[Education != "All" & Education != "Basic" &
   scale_color_discrete(type = c("#F8776D", "#00BA38"))
 
 
-
-#assoc_trend <- ggplot(out_dt[EA_adj == "No"], aes(x = YoB, y = beta, color = Sex)) + 
-#  geom_pointrange(aes(ymin = beta - se, ymax = beta + se), size = 0.04, linewidth = 0.3) +
-#  geom_smooth(method = "lm", formula = y~x, mapping = aes(weight = 1/se^2), se = FALSE, linewidth = 0.5)
-#
-#assoc_trend_ea <- ggplot(out_dt[EA_adj == "EA(3)"], aes(x = YoB, y = beta, color = Sex)) +
-#  geom_pointrange(aes(ymin = beta - se, ymax = beta + se), size = 0.04, linewidth = 0.3) +
-#  geom_smooth(method = "lm", formula = y~x, mapping = aes(weight = 1/se^2), se = FALSE, linewidth = 0.5)
-#  
-#assoc_trend_ea11 <- ggplot(out_dt[EA_adj == "EA(11)"], aes(x = YoB, y = beta, color = Sex)) +
-#  geom_pointrange(aes(ymin = beta - se, ymax = beta + se), size = 0.04, linewidth = 0.3) +
-#  geom_smooth(method = "lm", formula = y~x, mapping = aes(weight = 1/se^2), se = FALSE, linewidth = 0.5)
-
 fig_assoc_trend <- list(assoc_trend, assoc_trend_ea_female, assoc_trend_ea_male)
-# fig_assoc_trend <- list(assoc_trend, assoc_trend_ea, assoc_trend_ea11)
 
 
 for(i in 1:3){
@@ -1743,6 +1707,82 @@ dev.off()
 ### PGSea effect trend ###
 ### stop #################
 ##########################
+
+
+
+#######################################################################
+### SFigure 6 #########################################################
+### Within-family and population effects for fertility from snipar ####
+### start #############################################################
+#######################################################################
+
+# Population
+pop_female_prob_snipar <- fread("~/EA_selection/contemporary_data/snipar/results/children_female.1.effects.txt")
+coef_pop_female_prob_snipar <- pop_female_prob_snipar[nrow(pop_female_prob_snipar),]
+coef_pop_female_prob_snipar[, V4 := 2*pnorm(-abs(V2), 0, V3)]
+
+pop_male_prob_snipar <- fread("~/EA_selection/contemporary_data/snipar/results/children_male.1.effects.txt")
+coef_pop_male_prob_snipar <- pop_male_prob_snipar[nrow(pop_male_prob_snipar),]
+coef_pop_male_prob_snipar[, V4 := 2*pnorm(-abs(V2), 0, V3)]
+
+
+# Family
+fam_female_prob_snipar <- fread("~/EA_selection/contemporary_data/snipar/results/children_female.2.effects.txt")
+coef_fam_female_prob_snipar <- fam_female_prob_snipar[(nrow(fam_female_prob_snipar)-2):nrow(fam_female_prob_snipar),]
+coef_fam_female_prob_snipar[, V4 := 2*pnorm(-abs(V2), 0, V3)]
+
+fam_male_prob_snipar <- fread("~/EA_selection/contemporary_data/snipar/results/children_male.2.effects.txt")
+coef_fam_male_prob_snipar <- fam_male_prob_snipar[(nrow(fam_male_prob_snipar)-2):nrow(fam_male_prob_snipar),]
+coef_fam_male_prob_snipar[, V4 := 2*pnorm(-abs(V2), 0, V3)]
+
+# PGI paternal and maternal
+df_sfig6 <- data.frame(
+  category = factor(rep(c("Female", "Male"), 4), levels = rev(c("Female", "Male"))),
+  model = factor(rep(c("Population", "Within-family", "Maternal", "Paternal"), each = 2),
+                 levels = rev(c("Population", "Within-family", "Maternal", "Paternal"))),
+  estimate = unlist(c(coef_pop_female_prob_snipar[1,2], coef_pop_male_prob_snipar[1,2], coef_fam_female_prob_snipar[1,2], coef_fam_male_prob_snipar[1,2], 
+                      coef_fam_female_prob_snipar[3,2], coef_fam_male_prob_snipar[3,2], coef_fam_female_prob_snipar[2,2], coef_fam_male_prob_snipar[2,2])),
+  SE = unlist(c(coef_pop_female_prob_snipar[1,3], coef_pop_male_prob_snipar[1,3], coef_fam_female_prob_snipar[1,3], coef_fam_male_prob_snipar[1,3], 
+                coef_fam_female_prob_snipar[3,3], coef_fam_male_prob_snipar[3,3], coef_fam_female_prob_snipar[2,3], coef_fam_male_prob_snipar[2,3])),
+  p_value = unlist(c(coef_pop_female_prob_snipar[1,4], coef_pop_male_prob_snipar[1,4], coef_fam_female_prob_snipar[1,4], coef_fam_male_prob_snipar[1,4], 
+                     coef_fam_female_prob_snipar[3,4], coef_fam_male_prob_snipar[3,4], coef_fam_female_prob_snipar[2,4], coef_fam_male_prob_snipar[2,4]))
+)
+
+sfig6 <- forest_plot(df_sfig6, y = category, EFR = F, colour = model, colours = rev(c("#009E73", "#D55E00", "#CC79A7", "#0072B2")),
+                     leg_name = expression(paste(italic(PGS[EA]), " effect")), leg_rows = 2, leg_top = T,
+                     leg_labels = rev(c("Population", "Within-family", "Maternal", "Paternal")))
+
+
+pdf("~/EA_selection/contemporary_data/figures/article/figureS6.pdf", width=3, height=3.5)
+
+plot(sfig6)
+
+dev.off()
+
+
+st_sfig6 <- make_table(df = df_sfig6, EFR = F, cnames = c("Sex", "Model"))
+st_sfig6 <- data.table(st_sfig6[, .(Sex)], 
+                       Effect=rep(c("Population", "Within-family", "Maternal", "Paternal"), each=2), 
+                       st_sfig6[, .(beta, se, `95% CI`, `p-value`)])
+
+print(
+  xtable(st_sfig6, digits = c(0,0,0,3,3,0,-2), label = "st_sfig6"),
+  file = "~/EA_selection/contemporary_data/figures/article/st_sfig6.tex",
+  type = "latex",
+  include.rownames = FALSE,
+  sanitize.text.function = identity
+)
+
+#######################################################################
+### SFigure 6 #########################################################
+### Within-family and population effects for fertility from snipar ####
+### stop ##############################################################
+#######################################################################
+
+
+
+
+
 
 
 pop_female_ea_afp <- glm(as.formula(paste0("children ~ PGI_EA + EA_category + AFP + YoBcat + PoB + wave +", pc_cov)), family = quasipoisson, data = ebb[female_unrel == TRUE, ])
